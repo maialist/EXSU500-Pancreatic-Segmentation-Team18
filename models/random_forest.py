@@ -32,7 +32,11 @@ DEFAULT_MODEL_PATH = Path("data/models/random_forest.joblib")
 
 
 def compute_feature_channels(image: np.ndarray) -> tuple[np.ndarray, ...]:
-    """Compute reusable filter and position channels for one volume."""
+    """Build the intensity, texture, edge, and coordinate features for a CT volume.
+
+    The returned channels share the input image's 3D shape and are reused by
+    both training and prediction so each voxel is described consistently.
+    """
     if image.ndim != 3:
         raise ValueError(f"Expected a 3D image, got shape {image.shape}")
     image = image.astype(np.float32, copy=False)
@@ -68,7 +72,11 @@ def compute_feature_channels(image: np.ndarray) -> tuple[np.ndarray, ...]:
 def _features_at_coordinates(
     channels: tuple[np.ndarray, ...], coordinates: np.ndarray
 ) -> np.ndarray:
-    """Gather all feature channels at selected voxel coordinates."""
+    """Convert selected 3D voxel coordinates into rows of model features.
+
+    Returns a float32 matrix with one row per coordinate and one column per
+    feature channel.
+    """
     # Convert volume channels into one feature row per requested voxel.
     if coordinates.ndim != 2 or coordinates.shape[1] != 3:
         raise ValueError("Coordinates must have shape (n_voxels, 3)")
@@ -84,13 +92,20 @@ def _features_at_coordinates(
 
 
 def _stage1_labels(label: np.ndarray) -> np.ndarray:
-    """Map pancreas and tumour labels to the Stage 1 foreground class."""
+    """Create Stage 1 binary targets, treating pancreas and tumour as foreground.
+
+    Input labels 1 and 2 become foreground (1); background label 0 remains 0.
+    """
     # Stage 1 treats tumour as part of the pancreas foreground.
     return (label > 0).astype(np.uint8)
 
 
 def _stage2_labels(label: np.ndarray) -> np.ndarray:
-    """Map tumour labels to Stage 2 foreground, with other labels as background."""
+    """Create Stage 2 binary targets for identifying tumour voxels.
+
+    Tumour label 2 becomes foreground (1), while pancreas and background
+    become non-tumour (0).
+    """
     # Stage 2 separates tumour from all other voxels in its pancreas ROI.
     return (label == 2).astype(np.uint8)
 
@@ -105,10 +120,11 @@ def _sample_training_data(
     negative_ratio: int,
     seed: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Build sampled feature rows and binary targets for one forest stage.
+    """Sample balanced voxel features and binary targets for one forest stage.
 
-    Stage 1 samples from the full volume. Stage 2 samples within a dilated
-    ground-truth pancreas region, retaining the non-tumour dilation shell.
+    Stage 1 samples from the full volume; Stage 2 samples from a dilated
+    ground-truth pancreas region, including its non-tumour boundary shell.
+    Per-case and overall limits control class balance and training-set size.
     """
     # Balanced sampling prevents the background or non-tumour class from
     # dominating the forest fit.
@@ -179,7 +195,11 @@ def _sample_training_data(
 
 
 def _load_splits(path: Path) -> dict[str, list[str]]:
-    """Load and validate the shared, non-overlapping patient split."""
+    """Read train, validation, and test case lists from the shared split file.
+
+    Rejects missing or empty splits, non-string case names, and patients
+    assigned to more than one split.
+    """
     # All models must use the same non-overlapping patient-level split.
     with path.open(encoding="utf-8") as split_file:
         splits = json.load(split_file)
@@ -203,7 +223,11 @@ def _fit_forest(
     labels: np.ndarray,
     class_weight: Literal["balanced", "balanced_subsample"] | None,
 ):
-    """Fit one random forest using the common model hyperparameters."""
+    """Fit one stage's random forest and return it with its effective feature setting.
+
+    Both stages use the same tree hyperparameters; this stage's class-weight
+    strategy is supplied separately.
+    """
     # Both stages share the forest hyperparameters but receive different
     # targets, regions of interest, and class-weighting strategies.
     max_features = 1.0 if args.max_features == "all" else args.max_features
@@ -226,7 +250,11 @@ def _predict_probabilities(
     coordinates: np.ndarray,
     batch_size: int,
 ) -> np.ndarray:
-    """Predict foreground probabilities in batches to bound memory use."""
+    """Predict class-1 probabilities for selected voxels in manageable batches.
+
+    Features are assembled only for the current batch, limiting temporary
+    memory use for large volumes.
+    """
     # Batch probability calls to bound the temporary feature matrix size.
     probabilities = np.empty(len(coordinates), dtype=np.float32)
     for start in range(0, len(coordinates), batch_size):
@@ -238,7 +266,11 @@ def _predict_probabilities(
 
 
 def _largest_component(mask: np.ndarray, min_size: int) -> np.ndarray:
-    """Return the largest 3D foreground component if it meets the size limit."""
+    """Keep the largest 3D connected foreground region if it meets ``min_size``.
+
+    Returns an all-false mask when there are no components or the largest
+    component is smaller than the configured minimum.
+    """
     components, count = cast(
         tuple[np.ndarray, int],
         connected_components(mask, structure=generate_binary_structure(3, 1)),
@@ -260,7 +292,11 @@ def _predict_stage1(
     threshold: float,
     min_component_size: int,
 ) -> np.ndarray:
-    """Classify every voxel as pancreas foreground or background."""
+    """Run Stage 1 over the full volume and postprocess its pancreas mask.
+
+    Every voxel receives a foreground probability; the thresholded mask is
+    reduced to its largest component to suppress disconnected predictions.
+    """
     # Stage 1 classifies every voxel because it defines the Stage 2 ROI.
     coordinates = np.column_stack(np.unravel_index(np.arange(channels[0].size), channels[0].shape))
     probabilities = _predict_probabilities(classifier, channels, coordinates, batch_size)
@@ -278,7 +314,11 @@ def _predict_case(
     stage2_threshold: float,
     min_component_size: int,
 ) -> np.ndarray:
-    """Run both classifiers for one image and return labels 0, 1, or 2."""
+    """Segment one CT volume with both forest stages and return labels 0, 1, or 2.
+
+    Stage 1 predicts the pancreas mask; Stage 2 evaluates a dilated ROI for
+    tumour, but tumour predictions are restricted to the Stage 1 mask.
+    """
     # Compute features once, use Stage 1 to define a dilated ROI, then let
     # Stage 2 add tumour labels within that ROI.
     channels = compute_feature_channels(image)
@@ -304,7 +344,11 @@ def _predict_case(
 
 
 def train(args: argparse.Namespace) -> None:
-    """Train both forests on shared training cases and save a reproducible artifact."""
+    """Train both forest stages on the shared training split and save their artifact.
+
+    The artifact includes both classifiers, feature and postprocessing
+    settings, and the training case names for reproducibility.
+    """
     splits = _load_splits(args.splits)
     stage1_features, stage1_labels = _sample_training_data(
         args.data, splits["train"], 1, args.samples_per_class,
@@ -369,7 +413,10 @@ def train(args: argparse.Namespace) -> None:
 
 
 def _dice(mask: np.ndarray, truth: np.ndarray) -> float:
-    """Calculate the Dice overlap for two boolean masks."""
+    """Return the Dice overlap between predicted and ground-truth masks.
+
+    Two empty masks are treated as a perfect match.
+    """
     denominator = int(mask.sum() + truth.sum())
     if denominator == 0:
         return 1.0
@@ -382,7 +429,11 @@ def _validation_probabilities(
     case_names: list[str],
     batch_size: int,
 ) -> list[dict[str, np.ndarray]]:
-    """Compute validation probabilities once so multiple thresholds can be tested."""
+    """Cache per-case Stage 1 and ROI-limited Stage 2 probabilities for tuning.
+
+    Reusing these probabilities lets threshold candidates be compared without
+    rerunning feature extraction or either forest.
+    """
     results = []
     for case_name in case_names:
         case_path = data_dir / f"{case_name}.npz"
@@ -421,7 +472,11 @@ def _validation_probabilities(
 
 
 def tune(args: argparse.Namespace) -> None:
-    """Select thresholds on validation data and store them in the artifact."""
+    """Choose Stage 1 and Stage 2 thresholds by mean validation Dice.
+
+    The selected thresholds are written back to the saved model artifact;
+    validation cases are not used to fit either forest.
+    """
     splits = _load_splits(args.splits)
     artifact = joblib.load(args.model)
     validation = _validation_probabilities(
@@ -473,7 +528,11 @@ def tune(args: argparse.Namespace) -> None:
 
 
 def predict(args: argparse.Namespace) -> None:
-    """Predict a selected split, save case masks, and report mean per-case Dice."""
+    """Predict every case in a selected split, save masks, and report class Dice.
+
+    Uses the artifact's tuned thresholds unless command-line overrides are
+    supplied, and evaluates predictions against the case labels.
+    """
     # Validation and test inference intentionally use predicted, not
     # ground-truth, Stage 1 masks.
     splits = _load_splits(args.splits)
@@ -532,7 +591,10 @@ def predict(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Define the command-line interface for training, tuning, and prediction."""
+    """Create the CLI parser and register train, tune, and predict commands.
+
+    Each subcommand receives its own paths, model options, and handler.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     # Training options configure sampling, the two forests, and postprocessing.
@@ -601,7 +663,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    """Parse options, validate values, and dispatch to the requested command."""
+    """Parse CLI arguments, validate command-specific settings, and run a handler.
+
+    Converts the ``none`` class-weight option to ``None`` and rejects invalid
+    forest, sampling, batch-size, or threshold values before dispatch.
+    """
     args = build_parser().parse_args()
     if args.command == "train":
         args.stage1_class_weight = (
