@@ -187,7 +187,7 @@ Generate tuning figures separately from the final model-comparison figures:
 python experiments/plot_random_forest_sweeps.py
 ```
 
-Figures are saved to `data/experiments/random_forest/figures/`. The existing `plot_results.py` is intentionally unchanged and remains reserved for the final logistic-regression/random-forest/U-Net comparison.
+Figures are saved to `data/experiments/random_forest/figures/`. `plot_results.py` remains reserved for the final logistic-regression/random-forest/U-Net comparison.
 
 The sweep calls `evaluate.py` with the experiment manifest and records Dice, precision, recall, truth voxels, predicted voxels, and intersection voxels. `evaluate.py` accepts the same custom `--splits`, `--predictions`, and `--out` options for these runs while retaining its normal `data/results/dice_per_case.csv` workflow. Select a configuration using proxy results, confirm it on the remaining validation patients, then retrain/tune the selected configuration using the full validation split before evaluating the real test split once.
 
@@ -242,3 +242,24 @@ The following training options can be changed from the command line:
 `--data`, `--splits`, and `--model` change the data, shared split, and checkpoint paths. Prediction additionally requires `--split val` or `--split test`, and accepts `--batch-size` for inference windows plus `--out` for the output directory. Training and prediction use the same saved patch size and architecture. The initial values are reproducible starting settings, not tuned or clinically validated recommendations. Keep preprocessing and `splits.json` unchanged for comparisons, select settings using validation data, and use test data only for final evaluation. This project remains research-only and is not for clinical decision-making.
 
 The CLI exposes the main training and inference hyperparameters. The current implementation keeps the four-level network topology, two 3D convolutions per block, GroupNorm/LeakyReLU, AdamW, and the cross-entropy/soft-Dice loss formulation fixed; changing those requires editing `models/unet3d.py`. The dataset, preprocessing, and shared split are protocol choices rather than U-Net-specific tuning parameters.
+
+## Comparing model results
+
+Each model can be evaluated on the device where its predictions are stored. Run `evaluate.py` for one model and save its per-case CSV to a separate file:
+
+```bash
+python evaluate.py --models logistic_regression --out data/results/logistic_regression_dice_per_case.csv
+python evaluate.py --models random_forest --out data/results/random_forest_dice_per_case.csv
+python evaluate.py --models unet3d --out data/results/unet3d_dice_per_case.csv
+```
+
+`evaluate.py` still needs the matching processed labels and predictions on that device. Copy the three resulting CSV files to the device where you want to make the figures, then run:
+
+```bash
+python plot_results.py \
+  --logistic-regression-csv data/results/logistic_regression_dice_per_case.csv \
+  --random-forest-csv data/results/random_forest_dice_per_case.csv \
+  --unet3d-csv data/results/unet3d_dice_per_case.csv
+```
+
+The plotter checks that each file contains results for its specified model and combines them in memory. Figures are saved to `data/results/` by default; change this with `--out-dir`.

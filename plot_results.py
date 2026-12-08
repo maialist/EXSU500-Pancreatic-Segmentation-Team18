@@ -1,9 +1,13 @@
-"""Plot Dice results produced by evaluate.py.
+"""Plot Dice results produced by evaluate.py, one CSV per model.
 
 Figures (saved to --out-dir):
   dice_by_split.png      grouped bars of mean Dice (+/- std) per model and split, one panel per structure
   dice_distribution.png  per-case Dice box plots with points, per model, one panel per split x structure
   dice_vs_tumour_size.png  tumour Dice vs ground-truth tumour volume per case (test/val cases)
+
+Pass one per-case metrics CSV for each of logistic regression, random forest,
+and 3D U-Net. The CSVs may be generated on separate devices and copied to the
+device where this script runs.
 """
 from __future__ import annotations
 
@@ -20,10 +24,30 @@ import pandas as pd
 SPLIT_ORDER = ["train", "val", "test"]
 STRUCTURE_ORDER = ["pancreas", "tumour", "pancreas_total"]
 MODEL_ORDER = ["logistic_regression", "random_forest", "unet3d"]
+REQUIRED_COLUMNS = {"model", "split", "structure", "dice", "truth_voxels"}
 
 
 def _order(values, preferred):
     return [v for v in preferred if v in set(values)]
+
+
+def load_model_results(paths: dict[str, Path]) -> pd.DataFrame:
+    frames = []
+    for model in MODEL_ORDER:
+        path = paths[model]
+        frame = pd.read_csv(path)
+        missing_columns = REQUIRED_COLUMNS.difference(frame.columns)
+        if missing_columns:
+            missing = ", ".join(sorted(missing_columns))
+            raise ValueError(f"{path} is missing required columns: {missing}")
+        found_models = set(frame["model"].dropna().unique())
+        if found_models != {model}:
+            raise ValueError(
+                f"{path} must contain results only for {model}; "
+                f"found: {', '.join(sorted(found_models)) or '(none)'}"
+            )
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
 
 
 def plot_by_split(df: pd.DataFrame, out: Path) -> None:
@@ -101,11 +125,19 @@ def plot_vs_tumour_size(df: pd.DataFrame, out: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", type=Path, default=Path("data/results/dice_per_case.csv"))
+    parser.add_argument("--logistic-regression-csv", type=Path, required=True)
+    parser.add_argument("--random-forest-csv", type=Path, required=True)
+    parser.add_argument("--unet3d-csv", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("data/results"))
     args = parser.parse_args()
 
-    df = pd.read_csv(args.csv)
+    df = load_model_results(
+        {
+            "logistic_regression": args.logistic_regression_csv,
+            "random_forest": args.random_forest_csv,
+            "unet3d": args.unet3d_csv,
+        }
+    )
     args.out_dir.mkdir(parents=True, exist_ok=True)
     plot_by_split(df, args.out_dir)
     plot_distribution(df, args.out_dir)
