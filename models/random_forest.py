@@ -1,19 +1,4 @@
 """Train and run a two-stage random forest for pancreas CT segmentation.
-
-Protocol adjustments:
-    * Stage 1 classifies background versus pancreas, where pancreas includes
-      both the pancreas and tumour labels.
-    * Stage 2 classifies tumour versus non-tumour only inside a dilated
-      pancreas region. It is trained with dilated ground-truth pancreas masks
-      and uses dilated Stage 1 predictions during validation and testing.
-    * The original 27 raw 3x3x3 intensity features (too simple -> predictions were poor)
-      are replaced by 14 channels computed once per volume: the normalized intensity, Gaussian-smoothed
-      intensities, local means and standard deviations, gradient magnitude,
-      Laplacian-of-Gaussian responses, and normalized spatial coordinates.
-
-This staged hierarchy is based on a similar pancreas-segmentation protocol
-described by Farag et al. (2014), which uses random forest models in a
-hierarchical segmentation approach.
 """
 from __future__ import annotations
 

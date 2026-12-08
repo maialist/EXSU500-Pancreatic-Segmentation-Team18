@@ -117,7 +117,14 @@ The shared preprocessing, labels, and split (`data/processed/splits.json`) must 
 
 ## Random forest
 
-The random forest uses the same preprocessed volumes and shared patient-level split as logistic regression, but is trained as a two-stage model. Stage 1 classifies background versus pancreas (pancreas and tumour combined). Stage 2 classifies tumour versus non-tumour inside a dilation of the pancreas region. Stage 2 uses ground-truth pancreas masks while training and predicted Stage 1 masks during validation and test prediction, so validation and test results include Stage 1 errors. This protocol was developed from Farag et al. to better represent the features of the dataset using a hierarchichal approach.
+The random forest uses the same preprocessed volumes and shared patient-level split as logistic regression, but is trained as a two-stage model as described by Farag et al. (2014). Stage 1 classifies background versus pancreas (pancreas and tumour combined). Stage 2 classifies tumour versus non-tumour inside a dilation of the pancreas region. Stage 2 uses ground-truth pancreas masks while training and predicted Stage 1 masks during validation and test prediction, so validation and test results include Stage 1 errors. This protocol was developed from Farag et al. to better represent the features of the dataset using a hierarchichal approach.
+
+Stage 1 classifies background versus pancreas, where pancreas includes
+both the pancreas and tumour labels.
+
+Stage 2 classifies tumour versus non-tumour only inside a dilated
+pancreas region. It is trained with dilated ground-truth pancreas masks
+and uses dilated Stage 1 predictions during validation and testing.
 
 Install scikit-learn and joblib in the same environment as the preprocessing dependencies, then run:
 
