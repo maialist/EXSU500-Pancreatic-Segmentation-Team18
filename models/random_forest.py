@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Literal, cast
 
 import joblib
 import numpy as np
@@ -215,7 +216,7 @@ def _fit_forest(
     args: argparse.Namespace,
     features: np.ndarray,
     labels: np.ndarray,
-    class_weight: str | None,
+    class_weight: Literal["balanced", "balanced_subsample"] | None,
 ):
     """Fit one random forest using the common model hyperparameters."""
     # Both stages share the forest hyperparameters but receive different
@@ -253,7 +254,10 @@ def _predict_probabilities(
 
 def _largest_component(mask: np.ndarray, min_size: int) -> np.ndarray:
     """Return the largest 3D foreground component if it meets the size limit."""
-    components, count = connected_components(mask, structure=generate_binary_structure(3, 1))
+    components, count = cast(
+        tuple[np.ndarray, int],
+        connected_components(mask, structure=generate_binary_structure(3, 1)),
+    )
     if count == 0:
         return np.zeros(mask.shape, dtype=bool)
     sizes = np.bincount(components.ravel())
