@@ -19,6 +19,7 @@ Label convention:
 
 import argparse
 from pathlib import Path
+from typing import cast
 
 import nibabel as nib
 import numpy as np
@@ -36,8 +37,8 @@ def get_case_statistics(image_path, label_path):
     """Calculate image and segmentation statistics for one patient."""
 
     # get image and label
-    image = nib.load(str(image_path))
-    label = nib.load(str(label_path))
+    image = cast(nib.Nifti1Image, nib.load(str(image_path)))
+    label = cast(nib.Nifti1Image, nib.load(str(label_path)))
 
     # get shape 
     image_shape = image.shape[:3]
