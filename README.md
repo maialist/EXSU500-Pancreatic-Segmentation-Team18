@@ -56,9 +56,9 @@ The virtual environment itself is excluded by `.gitignore`; share the requiremen
 
 ## Logistic regression baseline
 
-The voxel-wise logistic-regression baseline uses the shared patient-level `train`/`val`/`test` split and preprocessed arrays. Each voxel is represented by its edge-padded 3x3x3 neighbourhood of normalized CT intensities (27 features) plus 6 context features (a log spatial atlas prior built from training labels in normalised coordinates, Gaussian-smoothed intensities at four scales, and local standard deviation). Training samples hard negatives near the organs; `tune` (validation only) then picks per-class probability thresholds and largest-component post-processing, which `predict` applies. These features differ from the random forest and U-Net inputs. Run `train`, `tune`, then `predict`. It supports three-class segmentation and tumour-versus-rest prediction.
+The logistic-regression model follows the model-selection workflow in [`nov_22_latest_logistic_regression_code.ipynb`](./nov_22_latest_logistic_regression_code.ipynb), using the shared patient-level `train`/`val`/`test` split and preprocessed arrays. Each voxel is represented by the normalized CT intensity values in its edge-padded 3 x 3 x 3 neighbourhood (27 features). Training samples up to 250 voxels per class per training patient, then caps each class at 10,000 samples. The model uses L2 regularization, `C=1.0`, the `lbfgs` solver, balanced class weights, and seed 42. The normalized input values are used directly; no additional feature scaler, atlas, or contextual features are applied.
 
-Run training and validation prediction from the repository root:
+Run training, validation-based candidate selection, and validation prediction from the repository root:
 
 ```bash
 python models/logistic_regression.py train
@@ -66,21 +66,54 @@ python models/logistic_regression.py tune
 python models/logistic_regression.py predict --split val
 ```
 
-Training saves `data/models/logistic_regression.joblib`. Predictions are written to `data/predictions/logistic_regression/`; mean per-case Dice is reported for the selected labelled split, excluding cases where both the reference and prediction are empty for a class. Use validation predictions for model selection; after choices are fixed, evaluate the test split once:
+`train` saves the baseline artifact to `data/models/logistic_regression.joblib`. `tune` compares seven prespecified classifiers on the validation patients and replaces the artifact with the converged candidate having the highest mean per-patient tumour Dice. In a tie, the first candidate in the table wins. A candidate that reaches its iteration limit is excluded. The candidate metrics are saved to `data/results/logistic_regression/validation_candidates.csv` and `validation_by_case.csv`; the selected settings are also recorded in `settings.json` and the model artifact. Artifacts created by the earlier 33-feature implementation are incompatible; retrain the model before prediction or tuning.
+
+| Candidate | Difference from the baseline |
+|---|---|
+| GitHub default | L2, `C=1.0`, balanced class weights, equal sample caps. |
+| Stronger regularization | L2 with `C=0.1`. |
+| Weaker regularization | L2 with `C=10.0`. |
+| L1 regularization | L1 with `C=1.0`; uses SAGA. |
+| More background weight | L2 with class weights 4:1:1 (background:pancreas:tumour). |
+| More background samples | Unweighted L2 with sample caps 10,000:2,500:2,500 (background:pancreas:tumour). |
+| Combined | L2 with `C=0.1`, 10,000:2,500:2,500 sample caps, and 4:1:1 class weights. |
+
+Validation comparison evaluates all candidates using batches of at most 100,000 voxels and reuses each batch's extracted features. It reports per-case pancreas and tumour Dice; the selection criterion is the mean validation tumour Dice.
+
+Predictions are written as compressed `.npz` files to `data/predictions/logistic_regression/`. The command reports mean per-case Dice, excluding a class/case pair when both reference and prediction are empty, and writes per-case metrics and a summary JSON beside the predictions. After model selection is complete, evaluate the held-out test patients once:
 
 ```bash
 python models/logistic_regression.py predict --split test
 ```
 
-Train a binary tumour-versus-rest model with `python models/logistic_regression.py train --target tumour`. Its saved predictions use the original label values (0 for background/non-tumour and 2 for tumour).
+The default model predicts background (0), pancreas (1), and tumour (2). The optional binary mode trains tumour versus everything else and writes predictions using the original label values (0 for non-tumour and 2 for tumour). For example:
 
-### Fixed comparison protocol and logistic-regression settings
+```bash
+python models/logistic_regression.py train --target tumour
+python models/logistic_regression.py predict --split val
+```
 
-The source data, label definitions, patient-level split (`data/processed/splits.json`), preprocessing (RAS orientation, 1.5 x 1.5 x 2.5 mm spacing, -100 to 240 HU window, and [0, 1] intensity scaling), and validation/test protocol are shared across models. Do not change preprocessing or the split for this baseline alone.
+`tune` is defined for the multiclass task. Its fixed comparison uses seed 42, up to 250 samples per class per case, and the 10,000-per-class overall cap for the equal-cap candidates. The 4:1:1-cap candidates use 10,000 background samples and 2,500 samples for each foreground class. Balanced weighting uses inverse sampled class frequencies; uniform weighting applies no class weights; 4:1:1 gives background four times the weight of each foreground class.
 
-The starting model uses L2 regularization (`l1_ratio=0.0`), `solver="lbfgs"`, `C=1.0`, `max_iter=500`, balanced class weights, and seed 42. Training samples at most 250 voxels per class per training patient and 10,000 per class overall, with equal class sample counts when each class has enough voxels. Intensities already share the same [0, 1] scale, so no additional feature scaler is applied. These are reproducible starting settings, not tuned or clinically validated recommendations.
+### Logistic-regression command-line parameters
 
-You can change `--target`, `--c`, `--max-iter`, `--samples-per-class`, `--samples-per-class-per-case`, and `--seed`. `--data`, `--splits`, and `--model` select input, split, and model artifact paths; prediction additionally requires `--split train|val|test` and accepts `--batch-size` and `--out`. Training settings and training case names are saved in the model artifact. Tune on validation data and reserve test data for the final evaluation.
+| Option | Command | Default | Purpose |
+|---|---|---:|---|
+| `--target` | `train` | `multiclass` | Predict all three labels or tumour versus everything else. |
+| `--c` | `train` | `1.0` | Inverse regularization strength for the baseline; smaller values mean stronger regularization. |
+| `--max-iter` | `train` | `500` | Maximum iterations for the baseline fit. |
+| `--samples-per-class` | `train` | `10000` | Maximum training samples retained per class overall. |
+| `--samples-per-class-per-case` | `train` | `250` | Maximum samples per class drawn from each training case. |
+| `--seed` | `train` | `42` | Seed for reproducible voxel sampling and estimator initialization. |
+| `--batch-size` | `tune`, `predict` | `100000` | Number of voxels processed per inference batch. |
+| `--split` | `predict` | required | Labelled split to predict: `train`, `val`, or `test`. |
+| `--data` | all | `data/processed` | Directory containing processed `.npz` cases. |
+| `--splits` | all | `data/processed/splits.json` | Shared patient-level split definition. |
+| `--model` | all | `data/models/logistic_regression.joblib` | Model artifact to load or save. |
+| `--results` | `tune` | `data/results/logistic_regression` | Directory for candidate metrics and selected settings. |
+| `--out` | `predict` | `data/predictions/logistic_regression` | Directory for predictions and per-case metrics. |
+
+The shared preprocessing, labels, and split (`data/processed/splits.json`) must remain unchanged for model comparisons. Select configurations using validation patients and reserve test patients for the final evaluation. These settings are reproducible research baselines, not clinically validated recommendations.
 
 ## Random forest
 
