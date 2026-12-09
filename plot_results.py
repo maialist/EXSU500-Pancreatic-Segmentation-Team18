@@ -125,9 +125,9 @@ def plot_vs_tumour_size(df: pd.DataFrame, out: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--logistic-regression-csv", type=Path, required=True)
-    parser.add_argument("--random-forest-csv", type=Path, required=True)
-    parser.add_argument("--unet3d-csv", type=Path, required=True)
+    parser.add_argument("--logistic-regression-csv", type=Path, default=Path("data/results/LR_dice_per_case.csv"))
+    parser.add_argument("--random-forest-csv", type=Path, default=Path("data/results/RF_dice_per_case.csv"))
+    parser.add_argument("--unet3d-csv", type=Path, default=Path("data/results/Unet3D_dice_per_case.csv"))
     parser.add_argument("--out-dir", type=Path, default=Path("data/results"))
     args = parser.parse_args()
 
